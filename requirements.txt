@@ -1,0 +1,10 @@
+# Real RAGAS evaluation, invoked as a subprocess from lib/eval.js (scripts/ragas_eval.py).
+# Install into a dedicated venv, e.g.:
+#   python3 -m venv .venv-ragas && ./.venv-ragas/bin/pip install -r requirements.txt
+# Floors, not exact pins -- ragas' API has moved more than once across releases.
+ragas>=0.4,<1.0
+openai>=1.0
+anthropic>=0.30
+# Needed on Python <3.10: instructor (a ragas dependency) uses PEP 604 `X | Y`
+# union type hints that Python's own typing module can't evaluate before 3.10.
+eval_type_backport; python_version < "3.10"

@@ -1,0 +1,6 @@
+node_modules/
+.env
+*.log
+.venv-ragas/
+__pycache__/
+.claude/
