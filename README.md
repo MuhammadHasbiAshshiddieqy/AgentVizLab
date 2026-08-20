@@ -17,8 +17,9 @@ extended with multi-provider support, hybrid RAG, semantic cache, and evaluation
 
 ## What it does
 
-- **Multi-provider chat**, switchable per turn: OpenAI, Anthropic (Claude), and
-  local Ollama models -- with real tool-calling support on all three.
+- **Multi-provider chat**, switchable per turn: OpenAI, Anthropic (Claude),
+  Google (Gemini), and local Ollama models -- with real tool-calling support
+  on all four.
 - **Tools, dynamically enabled**: two mocked defaults (`getCurrentLocation`,
   `getWeather` -- deterministic sample data, zero external network calls, so
   they never fail regardless of your network) plus a UI to add your own custom
@@ -107,6 +108,8 @@ providers/
   anthropic.js           Claude chat adapter (message-format translation,
                         tool_use/tool_result mapping, no embeddings)
   ollama.js              Local Ollama chat + embeddings adapter
+  google.js               Gemini chat + embeddings adapter (message-format
+                        translation, functionCall/functionResponse mapping)
   index.js               Unified chat()/embed() dispatch by provider name
 lib/
   agentLoop.js           Core orchestration: semantic-cache lookup -> prompt ->

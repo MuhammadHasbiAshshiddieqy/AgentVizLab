@@ -1,13 +1,15 @@
 const openai = require('./openai');
 const anthropic = require('./anthropic');
 const ollama = require('./ollama');
+const google = require('./google');
 
-const REGISTRY = { openai, anthropic, ollama };
+const REGISTRY = { openai, anthropic, ollama, google };
 
 const DEFAULT_MODELS = {
   openai: { chat: 'gpt-4o-mini', embed: 'text-embedding-3-small' },
   anthropic: { chat: 'claude-sonnet-4-5-20250929', embed: null },
   ollama: { chat: 'gemma4:e2b-mlx', embed: 'nomic-embed-text-v2-moe' },
+  google: { chat: 'gemini-2.5-flash', embed: 'gemini-embedding-001' },
 };
 
 // Resolves an adapter + the credentials/config it needs from env + per-request overrides.
@@ -23,6 +25,9 @@ function resolveProvider(providerName, config = {}) {
   }
   if (providerName === 'ollama') {
     return { adapter, ctx: { baseUrl: config.baseUrl || process.env.OLLAMA_BASE_URL || 'http://localhost:11434' } };
+  }
+  if (providerName === 'google') {
+    return { adapter, ctx: { apiKey: config.apiKey || process.env.GOOGLE_API_KEY } };
   }
   return { adapter, ctx: {} };
 }
