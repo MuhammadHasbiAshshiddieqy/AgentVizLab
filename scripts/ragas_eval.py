@@ -12,9 +12,9 @@ this is the one file to update -- the JSON contract with lib/eval.js is stable.
 Reads ONE JSON payload from stdin:
   {
     "question": str, "contexts": [str], "answer": str, "groundTruth": str | null,
-    "judgeProvider": "openai"|"anthropic"|"ollama", "judgeModel": str,
+    "judgeProvider": "openai"|"anthropic"|"ollama"|"google", "judgeModel": str,
     "judgeApiKey": str | null, "judgeBaseUrl": str | null,
-    "embedProvider": "openai"|"ollama" | null, "embedModel": str | null,
+    "embedProvider": "openai"|"ollama"|"google" | null, "embedModel": str | null,
     "embedApiKey": str | null, "embedBaseUrl": str | null
   }
 
@@ -30,6 +30,12 @@ import asyncio
 import json
 import sys
 import traceback
+
+
+# Gemini's OpenAI-compatibility layer -- supports both chat completions and
+# embeddings through the standard openai client, same trick as the ollama
+# branches below (reuse the openai adapter, point it at a different base_url).
+GOOGLE_OPENAI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/'
 
 
 def build_llm(provider, model, api_key, base_url):
@@ -50,6 +56,10 @@ def build_llm(provider, model, api_key, base_url):
         from openai import AsyncOpenAI
         client = AsyncOpenAI(base_url=f'{(base_url or "http://localhost:11434").rstrip("/")}/v1', api_key='ollama')
         return llm_factory(model=model, provider='openai', client=client)
+    if provider == 'google':
+        from openai import AsyncOpenAI
+        client = AsyncOpenAI(base_url=GOOGLE_OPENAI_BASE_URL, api_key=api_key)
+        return llm_factory(model=model, provider='openai', client=client)
     raise ValueError(f'Unknown judge provider "{provider}"')
 
 
@@ -65,6 +75,10 @@ def build_embeddings(provider, model, api_key, base_url):
     if provider == 'ollama':
         from openai import AsyncOpenAI
         client = AsyncOpenAI(base_url=f'{(base_url or "http://localhost:11434").rstrip("/")}/v1', api_key='ollama')
+        return RagasOpenAIEmbeddings(client=client, model=model)
+    if provider == 'google':
+        from openai import AsyncOpenAI
+        client = AsyncOpenAI(base_url=GOOGLE_OPENAI_BASE_URL, api_key=api_key)
         return RagasOpenAIEmbeddings(client=client, model=model)
     # anthropic has no embeddings endpoint -- matches the app's existing constraint.
     raise ValueError(f'Provider "{provider}" has no embeddings support')

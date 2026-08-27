@@ -174,28 +174,58 @@ public/
    (`rag_stored`) -> `rag_ingest_complete`, each driving one stage of both the
    compact sidebar pipeline and the full-width `IngestVisualizer`.
 
+## Tests & CI
+
+`npm test` runs `node --test` over `tests/` -- pure-logic coverage (RRF
+fusion, both chunking strategies, each provider adapter's request/response
+mapping via a mocked `fetch`, and the tool sandbox's isolation + timeout
+behavior) that needs no live Postgres/Redis/Ollama. `.github/workflows/ci.yml`
+runs the same suite on every push/PR to `main`. Things that DO need a live
+service (RAG retrieval, the semantic cache, real RAGAS scoring) are verified
+manually against the actual stack instead -- see `npm run docker:up` and
+`npm run seed:golden`.
+
 ## Extending it
 
 - **New provider**: add `providers/<name>.js` exporting `chat()`/`embed()`
-  matching the shape in `providers/openai.js`, then register it in
-  `providers/index.js`.
+  matching the shape in `providers/openai.js`, register it in
+  `providers/index.js`, and add `lib/eval.js`'s `resolveCreds()` + (if it
+  should be usable as the RAGAS judge/embed provider)
+  `scripts/ragas_eval.py`'s `build_llm()`/`build_embeddings()` -- `google`
+  is the reference example for all three (it reuses Gemini's
+  OpenAI-compatibility endpoint in the Python script the same way `ollama`
+  does).
 - **New default tool**: add an entry to `DEFAULT_TOOLS` in `lib/tools.js`.
-- **Semantic cache at ANN scale**: `lib/semanticCache.js` does a capped
-  linear JS scan over one Redis key per provider/model -- fine for a demo, but
-  swap in RediSearch's vector index if entry counts grow past a few dozen and
-  TTL churn becomes a problem.
-- **Embedding dimension changes**: switching embed provider/model to one with
-  a different vector size requires `TRUNCATE rag_chunks`, a matching
-  `RAG_EMBED_DIM`, and a restart -- pgvector columns are fixed-dimension.
-- **ragas API drift**: `scripts/ragas_eval.py` targets the
-  `EvaluationDataset`/`SingleTurnSample` API; if a future `ragas` release moves
-  the surface again, that's the one file to update (the JSON contract with
-  `lib/eval.js` stays the same either way).
+- **Semantic cache at ANN scale**: `lib/semanticCache.js` uses a RediSearch
+  HNSW vector index (one index + key-prefix per
+  `{chatProvider, chatModel, embedProvider, embedModel}` tuple, native
+  per-entry TTL) instead of a linear JS scan -- needs `redis/redis-stack-server`
+  (already the image in `docker-compose.yml`), not plain `redis`.
+- **Embedding dimension changes**: a vector index's dimension is fixed at
+  creation, same constraint in both places it shows up -- switching embed
+  provider/model to one with a different vector size requires
+  `TRUNCATE rag_chunks` + matching `RAG_EMBED_DIM` for RAG (pgvector), and
+  just picking a new tuple for the semantic cache (its RediSearch indices are
+  already partitioned per embed model, so old ones simply age out via TTL).
+- **ragas API drift**: `scripts/ragas_eval.py` targets `ragas>=0.4`'s
+  `ragas.metrics.collections` standalone metric objects built via
+  `ragas.llms.llm_factory()`; if a future `ragas` release moves the surface
+  again, that's the one file to update (the JSON contract with `lib/eval.js`
+  stays the same either way).
 
 ## Security note
 
-Custom tools are executed with `new Function()` in-process -- fine for local,
-single-user experimentation (which is what this is for), but this app should
-never be exposed on a shared network or the public internet as-is. If you
-want to harden it: sandbox tool execution (e.g. `vm2`/`isolated-vm` or a
-subprocess with restricted permissions), add auth, and rate-limit provider calls.
+Custom tools run inside an isolated `node:vm` context with a timeout (see
+`lib/toolSandbox.js`) -- no `process`, `require`, `Buffer`, or `global`
+reachable from tool code, unlike a plain `new Function()`. That's context
+isolation, not a hardened sandbox: Node's own docs don't guarantee `vm` is
+safe against a determined attacker. Fine for local, single-user
+experimentation (which is what this is for), but this app should never be
+exposed on a shared network or the public internet as-is. If you want to
+harden it further: run tool code in a separate process (`isolated-vm` or a
+subprocess with restricted permissions), add auth, and rate-limit provider
+calls.
+
+## License
+
+MIT -- see [LICENSE](./LICENSE).

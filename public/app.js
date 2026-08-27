@@ -1016,6 +1016,8 @@ function GoldenSetModal({ entries, onAdd, onDelete, onUse, onClose }) {
   const [referenceAnswer, setReferenceAnswer] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [usingId, setUsingId] = useState(null);
+  const [useErr, setUseErr] = useState('');
 
   const submit = async () => {
     if (!question.trim() || !referenceAnswer.trim()) return;
@@ -1025,6 +1027,14 @@ function GoldenSetModal({ entries, onAdd, onDelete, onUse, onClose }) {
       setQuestion(''); setReferenceAnswer('');
     } catch (e) { setErr(e.message); }
     setBusy(false);
+  };
+
+  const handleUse = async (entry) => {
+    setUsingId(entry.id); setUseErr('');
+    try {
+      await onUse(entry);
+    } catch (e) { setUseErr(`[${entry.id}] ${e.message}`); }
+    setUsingId(null);
   };
 
   return (
@@ -1051,12 +1061,16 @@ function GoldenSetModal({ entries, onAdd, onDelete, onUse, onClose }) {
         </div>
 
         {entries.length === 0 && <div className="desc">No golden entries yet — add one above, or click "Save to golden set" on any completed answer in the chat.</div>}
+        {useErr && <div style={{ color: 'var(--red)', fontSize: 12, marginBottom: 8 }}>{useErr}</div>}
         {entries.map((e) => (
           <div className="panel-card" key={e.id}>
             <div style={{ fontSize: 12.5, fontWeight: 600 }}>{e.question}</div>
             <div className="desc" style={{ marginTop: 4 }}>{e.referenceAnswer}</div>
+            {e.sourceName && <div className="desc" style={{ marginTop: 4 }}>source doc: {e.sourceName}</div>}
             <div className="btn-row">
-              <button className="small-btn" onClick={() => onUse(e)}>Use</button>
+              <button className="small-btn" disabled={usingId === e.id} onClick={() => handleUse(e)}>
+                {usingId === e.id ? 'Ingesting…' : 'Use'}
+              </button>
               <button className="small-btn danger" onClick={() => onDelete(e.id)}>Delete</button>
             </div>
           </div>
@@ -1074,12 +1088,12 @@ function GoldenSetModal({ entries, onAdd, onDelete, onUse, onClose }) {
 
 function App() {
   const [meta, setMeta] = useState({ providers: [], defaultModels: {}, tools: [], ragDocs: [] });
-  const [chatProvider, setChatProvider] = useState('openai');
+  const [chatProvider, setChatProvider] = useState('ollama');
   const [chatModel, setChatModel] = useState('');
-  const [apiKeys, setApiKeys] = useState({ openai: '', anthropic: '' });
+  const [apiKeys, setApiKeys] = useState({ openai: '', anthropic: '', google: '' });
   const [ollamaBaseUrl, setOllamaBaseUrl] = useState('http://localhost:11434');
 
-  const [embedProvider, setEmbedProvider] = useState('openai');
+  const [embedProvider, setEmbedProvider] = useState('ollama');
   const [embedModel, setEmbedModel] = useState('');
   const [useRag, setUseRag] = useState(false);
   const [ragTopK, setRagTopK] = useState(3);
@@ -1218,10 +1232,14 @@ function App() {
     await fetch(`/api/golden/${id}`, { method: 'DELETE' });
     setGoldenEntries((prev) => prev.filter((e) => e.id !== id));
   };
-  const useGolden = (entry) => {
+  const useGolden = async (entry) => {
+    if (entry.sourceText && !ragDocs.some((d) => d.metadata.sourceName === entry.sourceName)) {
+      await ingestRag({ text: entry.sourceText, sourceName: entry.sourceName, strategy: 'recursive', chunkSize: 400, overlap: 60 }, () => {});
+    }
     setInput(entry.question);
     setReferenceAnswer(entry.referenceAnswer);
     setShowRefAnswer(true);
+    setUseRag(true);
     setShowGoldenModal(false);
   };
   const saveTurnToGolden = async (turnIndex, question, finalContent) => {
