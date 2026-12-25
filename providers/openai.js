@@ -1,6 +1,8 @@
 // OpenAI adapter: unified chat() + embed() interface.
 // Docs: https://platform.openai.com/docs/api-reference/chat
 
+const { fetchJson } = require('./http');
+
 const BASE_URL = 'https://api.openai.com/v1';
 
 function toOpenAITools(tools) {
@@ -32,37 +34,50 @@ function toOpenAIMessages(messages) {
       return {
         role: 'tool',
         tool_call_id: m.toolCallId,
-        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
+        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? null),
       };
     }
-    return { role: m.role, content: m.content };
+    return { role: m.role, content: m.content ?? '' };
   });
 }
 
-async function chat({ apiKey, model, messages, tools }) {
+async function chat({ apiKey, model, messages, tools, temperature, maxTokens, signal }) {
   if (!apiKey) throw new Error('Missing OPENAI_API_KEY');
   const body = {
     model: model || 'gpt-4o-mini',
     messages: toOpenAIMessages(messages),
-    tools: toOpenAITools(tools),
   };
-  const res = await fetch(`${BASE_URL}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error?.message || `OpenAI error ${res.status}`);
+  const openAiTools = toOpenAITools(tools);
+  if (openAiTools) body.tools = openAiTools;
+  if (typeof temperature === 'number' && Number.isFinite(temperature)) body.temperature = temperature;
+  if (typeof maxTokens === 'number' && Number.isFinite(maxTokens) && maxTokens > 0) {
+    body.max_tokens = Math.floor(maxTokens);
+  }
 
-  const choice = data.choices[0];
+  const { res, data } = await fetchJson(
+    `${BASE_URL}/chat/completions`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(body),
+      signal,
+    },
+    'OpenAI'
+  );
+  if (!res.ok) throw new Error(data?.error?.message || `OpenAI error ${res.status}`);
+
+  const choice = data?.choices?.[0];
+  if (!choice?.message) {
+    throw new Error('OpenAI returned an unexpected response without choices[0].message');
+  }
   const msg = choice.message;
   const toolCalls = (msg.tool_calls || []).map((tc) => ({
     id: tc.id,
-    name: tc.function.name,
-    args: safeParse(tc.function.arguments),
+    name: tc.function?.name || '',
+    args: safeParse(tc.function?.arguments),
   }));
 
   return {
@@ -77,24 +92,33 @@ async function chat({ apiKey, model, messages, tools }) {
   };
 }
 
-async function embed({ apiKey, model, texts }) {
+async function embed({ apiKey, model, texts, signal }) {
   if (!apiKey) throw new Error('Missing OPENAI_API_KEY');
-  const res = await fetch(`${BASE_URL}/embeddings`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
+  const { res, data } = await fetchJson(
+    `${BASE_URL}/embeddings`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({ model: model || 'text-embedding-3-small', input: texts }),
+      signal,
     },
-    body: JSON.stringify({ model: model || 'text-embedding-3-small', input: texts }),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error?.message || `OpenAI embeddings error ${res.status}`);
+    'OpenAI embeddings'
+  );
+  if (!res.ok) throw new Error(data?.error?.message || `OpenAI embeddings error ${res.status}`);
+  if (!Array.isArray(data?.data)) {
+    throw new Error('OpenAI embeddings returned an unexpected response without data[]');
+  }
   return data.data.map((d) => d.embedding);
 }
 
 function safeParse(s) {
+  if (typeof s !== 'string') return s && typeof s === 'object' ? s : {};
   try {
-    return JSON.parse(s);
+    const parsed = JSON.parse(s);
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
   }
